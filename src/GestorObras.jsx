@@ -560,7 +560,7 @@ export default function GestorObras({ usuario }) {
           <div className="fade-up" key={panel}>
             {panel === 'inicio'    && <PanelInicio obras={obrasOperativas} gastos={todosGastos} remitosPorObra={remitosPorObra} esAdmin={esAdmin} onVerGastos={(id) => { setFiltroObraId(id); setPanel('gastos') }} onVerObras={() => setPanel('obras')} onNuevoGasto={() => abrirModal('gasto')} onNuevoFoto={() => abrirModal('foto')} />}
             {panel === 'obras'     && <PanelObras obras={obras} creditoFiscalPorObra={creditoFiscalPorObra} totalPorObra={totalPorObra} cantPorObra={cantPorObra} remitosPorObra={remitosPorObra} gastosGeneralesPorObra={gastosGeneralesPorObra} loading={loadingObras} esAdmin={esAdmin} onNueva={() => abrirModal('obra')} onEditar={o => abrirModal('obra', o)} onVerGastos={id => { setFiltroObraId(id); setPanel('gastos') }} onVerDetalle={o => setObraDetalle(o)} />}
-            {panel === 'gastos'    && <PanelGastos obras={obrasOperativas} gastos={gastos} remitosPendientes={remitosPendientes} loading={loadingGastos} filtroObraId={filtroObraId} setFiltroObraId={setFiltroObraId} esAdmin={esAdmin} puedeExportarContador={puedeExportarContador} onNuevoManual={() => abrirModal('gasto')} onNuevoFoto={() => abrirModal('foto')} onEditar={g => abrirModal('gasto', g)} onPagar={g => abrirModal('pago', g)} onPagarMultiple={gastos => { setItemEditando(gastos); setModal('pagoMultiple') }} onAdjuntarComprobante={g => abrirModal('adjuntarComprobante', g)} onSubidaMasiva={() => abrirModal('subidaMasiva')} onExportarZip={() => abrirModal('exportarZip')} onRevertirPago={async g => { if (!window.confirm(`¿Revertir pago de ${g.proveedores?.nombre ?? 'este gasto'}? Quedará como pendiente/parcial.`)) return; await dbWrite('PATCH', 'gastos', { pagado: false }, `id=eq.${g.id}`); setGastos(prev => prev.map(x => x.id === g.id ? { ...x, pagado: false } : x)); recargarGastos(false) }} onEliminar={async g => { if (window.confirm('¿Eliminar este gasto?')) { await dbWrite('DELETE', 'gastos', null, `id=eq.${g.id}`); setGastos(prev => prev.filter(x => x.id !== g.id)); recargarObras(true); recargarGastos(false) } }} />}
+            {panel === 'gastos'    && <PanelGastos obras={obrasOperativas} gastos={gastos} remitosPendientes={remitosPendientes} loading={loadingGastos} filtroObraId={filtroObraId} setFiltroObraId={setFiltroObraId} esAdmin={esAdmin} puedeExportarContador={puedeExportarContador} onNuevoManual={() => abrirModal('gasto')} onNuevoFoto={() => abrirModal('foto')} onEditar={g => abrirModal('gasto', g)} onPagar={g => abrirModal('pago', g)} onPagarMultiple={gastos => { setItemEditando(gastos); setModal('pagoMultiple') }} onAdjuntarComprobante={g => abrirModal('adjuntarComprobante', g)} onSubidaMasiva={() => abrirModal('subidaMasiva')} onExportarZip={() => abrirModal('exportarZip')} onRevertirPago={g => abrirModal('anularPago', g)} onEliminar={async g => { if (window.confirm('¿Eliminar este gasto?')) { await dbWrite('DELETE', 'gastos', null, `id=eq.${g.id}`); setGastos(prev => prev.filter(x => x.id !== g.id)); recargarObras(true); recargarGastos(false) } }} />}
             {panel === 'cc'        && <CuentaCorriente esAdmin={esAdmin} usuario={usuario} />}
             {panel === 'finanzas'  && <PanelFinanciero gastos={todosGastos} obras={obrasOperativas} />}
             {panel === 'informe'   && <PanelInforme obras={obrasOperativas} gastos={todosGastos} remitosPorObra={remitosPorObra} bancos={bancos} esAdmin={esAdmin} loading={loadingGastos} />}
@@ -720,6 +720,23 @@ export default function GestorObras({ usuario }) {
             cerrarModal(); recargarGastos(false)
           }}
         />
+      )}
+      {modal === 'anularPago' && esAdmin && itemEditando && (
+        <ModalAnularPago gasto={itemEditando} bancos={bancos} onClose={cerrarModal} onAnular={async (pago) => {
+          // Anular de verdad borra el registro en "pagos" (no alcanza con poner pagado:false en el
+          // gasto, porque eso dejaría el pago viejo "fantasma" dando vueltas en el historial/export
+          // como si la plata siguiera ahí). Después recalcula si el gasto sigue pagado con lo que
+          // quede (puede ser que tuviera más de un pago parcial y todavía alcance, o no).
+          await dbWrite('DELETE', 'pagos', null, `id=eq.${pago.id}`)
+          const pagosRestantes = (itemEditando.pagos || []).filter(p => p.id !== pago.id)
+          const totalRestante = pagosRestantes.reduce((s, p) => s + (parseFloat(p.monto) || 0), 0)
+          const montoFactura = parseFloat(itemEditando.monto) || 0
+          const siguePagado = (montoFactura - totalRestante) < 1
+          await dbWrite('PATCH', 'gastos', { pagado: siguePagado }, `id=eq.${itemEditando.id}`)
+          setGastos(prev => prev.map(x => x.id === itemEditando.id ? { ...x, pagado: siguePagado, pagos: pagosRestantes } : x))
+          setItemEditando(g => ({ ...g, pagado: siguePagado, pagos: pagosRestantes }))
+          recargarGastos(false)
+        }} />
       )}
       {modal === 'adjuntarComprobante' && esAdmin && itemEditando && (
         <ModalAdjuntarComprobante
@@ -1564,8 +1581,8 @@ function PanelGastos({ obras, gastos: gastosRaw, remitosPendientes = [], loading
                       {g.pagos?.filter(p=>p.comprobante_url).length > 0 && <a href={g.pagos.find(p=>p.comprobante_url)?.comprobante_url} target="_blank" rel="noreferrer" style={{ ...btnIconSt, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', color: C.green }}>{`🧾${g.pagos.filter(p=>p.comprobante_url).length > 1 ? ' '+g.pagos.filter(p=>p.comprobante_url).length : ''}`}</a>}
                       <a href={waGastoLink(g)} target="_blank" rel="noreferrer" title="Enviar por WhatsApp" style={{ ...btnIconSt, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', background: '#E7F9ED', borderColor: '#A8DDB5', color: '#25D366' }}><WAIcon /></a>
                       <button style={btnIconSt} onClick={() => onEditar(g)}>✏️</button>
-                      {esAdmin && g.pagado && (() => { const tot=(g.pagos||[]).reduce((s,p)=>s+(parseFloat(p.monto)||0),0); return tot < (parseFloat(g.monto)||0) })() && (
-                        <button title="Revertir: marcar como pendiente" style={{ ...btnIconSt, color: '#8A5200', background: '#FFF8ED', borderColor: '#FFDCAA' }} onClick={() => onRevertirPago(g)}>↩</button>
+                      {esAdmin && g.pagos?.length > 0 && (
+                        <button title="Anular un pago registrado" style={{ ...btnIconSt, color: '#8A5200', background: '#FFF8ED', borderColor: '#FFDCAA' }} onClick={() => onRevertirPago(g)}>↩</button>
                       )}
                       <button style={{ ...btnIconSt, color: '#D0021B', background: '#FFF0F0', borderColor: '#FFDCDC' }} onClick={() => onEliminar(g)}>✕</button>
                     </div>
@@ -3232,6 +3249,56 @@ function VisorImagenFactura({ url, titulo, onClose }) {
   )
 }
 
+// ── Modal Anular Pago ─────────────────────────────────────────
+// Deshace un pago ya registrado: borra el registro de la tabla "pagos" (no alcanza con poner
+// pagado:false en el gasto nada más, porque eso dejaría el pago viejo "fantasma" como si la plata
+// siguiera estando ahí) y recalcula si el gasto sigue figurando como pagado con lo que quede. Si
+// tiene varios pagos parciales, se listan todos para elegir cuál anular puntualmente — anular uno
+// no toca a los demás. Pedido de Daniel, noviembre 2026 (factura de SAUER LOGÍSTICA S.R.L. pagada
+// por error y había que anularla — hasta acá la única forma de "despagar" un gasto no tocaba el
+// registro de pago en sí, y el botón para hacerlo ni se mostraba salvo en un caso límite raro).
+function ModalAnularPago({ gasto, bancos, onClose, onAnular }) {
+  const [anulando, setAnulando] = useState(null) // id del pago que se está anulando (deshabilita su botón mientras corre)
+  const pagos = gasto?.pagos || []
+  const totalPagado = pagos.reduce((s, p) => s + (parseFloat(p.monto) || 0), 0)
+
+  const anular = async (p) => {
+    const medio = MEDIOS_PAGO.find(m => m.value === p.medio_pago)?.label ?? p.medio_pago
+    if (!window.confirm(`¿Anular este pago de $ ${fmtDec(p.monto)} (${medio}, ${fmtFechaAR(p.fecha_pago)})?\n\nEl registro de pago se borra y la factura vuelve a figurar como pendiente (o parcial, si quedan otros pagos). No se puede deshacer.`)) return
+    setAnulando(p.id)
+    try { await onAnular(p) } finally { setAnulando(null) }
+  }
+
+  return (
+    <Modal title="Anular pago" onClose={onClose} onGuardar={null}>
+      <div style={{ marginBottom: 12 }}>
+        <div style={{ fontWeight: 700, color: C.text, fontSize: 13, marginBottom: 2 }}>{gasto?.proveedores?.nombre ?? 'Sin proveedor'}</div>
+        <div style={{ fontSize: 12, color: C.textMuted }}>{gasto?.obras?.nombre ?? '—'} · {fmtFechaAR(gasto?.fecha)} · Factura $ {fmtDec(gasto?.monto)}</div>
+      </div>
+      {pagos.length === 0 && <div style={{ fontSize: 12, color: C.textFaint }}>Esta factura no tiene pagos registrados.</div>}
+      {pagos.map((p, i) => (
+        <div key={p.id ?? i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '9px 12px', background: C.orangeDim, border: '1px solid #FFDCAA', borderRadius: 8, marginBottom: 8 }}>
+          <div style={{ fontSize: 12, color: C.text, minWidth: 0 }}>
+            <div style={{ fontWeight: 700 }}>$ {fmtDec(p.monto)}</div>
+            <div style={{ color: C.textMuted, marginTop: 1 }}>
+              {fmtFechaAR(p.fecha_pago)} · {MEDIOS_PAGO.find(m => m.value === p.medio_pago)?.label ?? p.medio_pago}
+              {p.banco_id && bancos.find(b => b.id === p.banco_id) ? ` · ${bancos.find(b => b.id === p.banco_id).nombre}` : ''}
+              {p.nro_cheque ? ` · Cheque N°${p.nro_cheque}` : ''}
+            </div>
+          </div>
+          <button disabled={anulando === p.id} onClick={() => anular(p)}
+            style={{ padding: '6px 12px', background: anulando === p.id ? C.textFaint : '#FFF0F0', color: '#D0021B', border: '1px solid #FFCCCC', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: anulando === p.id ? 'default' : 'pointer', fontFamily: "'Outfit', sans-serif", flexShrink: 0 }}>
+            {anulando === p.id ? 'Anulando...' : '✕ Anular'}
+          </button>
+        </div>
+      ))}
+      {totalPagado > 0 && pagos.length > 1 && (
+        <div style={{ fontSize: 11, color: C.textFaint, marginTop: 4 }}>Total pagado: $ {fmtDec(totalPagado)}</div>
+      )}
+    </Modal>
+  )
+}
+
 // ── Modal Pago Múltiple ───────────────────────────────────────
 function ModalPagoMultiple({ gastos, bancos, onClose, onGuardar }) {
   const [form, setForm] = useState({ fecha_pago: hoy(), medio_pago: 'transferencia', banco_id: '', nota_tarjeta: '', cuotas: '', observaciones: '', comprobante_url: '' })
@@ -3832,7 +3899,7 @@ function MenuAccionesGasto({ gasto: g, esAdmin, onAdjuntarComprobante, onReverti
 
   const compPagoUrls = (g.pagos || []).filter(p => p.comprobante_url)
   const tieneComprobantePendiente = esAdmin && (g.pagos || []).length > 0 && (g.pagos || []).some(p => !p.comprobante_url)
-  const puedeRevertir = esAdmin && g.pagado && (g.pagos || []).reduce((s, p) => s + (parseFloat(p.monto) || 0), 0) < (parseFloat(g.monto) || 0)
+  const puedeRevertir = esAdmin && (g.pagos || []).length > 0
 
   return (
     <div ref={ref} style={{ position: 'relative' }}>
@@ -3854,7 +3921,7 @@ function MenuAccionesGasto({ gasto: g, esAdmin, onAdjuntarComprobante, onReverti
             <WAIcon size={13} /> WhatsApp
           </a>
           {puedeRevertir && (
-            <div style={{ ...menuItemSt, color: C.orange }} onClick={() => { onRevertirPago(g); setOpen(false) }}>↩ Revertir pago</div>
+            <div style={{ ...menuItemSt, color: C.orange }} onClick={() => { onRevertirPago(g); setOpen(false) }}>↩ Anular pago</div>
           )}
           <div style={{ ...menuItemSt, color: '#D0021B', borderBottom: 'none' }} onClick={() => { onEliminar(g); setOpen(false) }}>✕ Eliminar</div>
         </div>
