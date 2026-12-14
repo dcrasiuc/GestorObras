@@ -2423,7 +2423,13 @@ function ModalGasto({ itemEdit, obras, proveedores, gastos, obraIdDefecto, onClo
         const prov = proveedores.find(p => p.id === form.proveedor_id)?.nombre || 'este proveedor'
         if (!window.confirm(`Ya hay un gasto cargado a ${prov} con el mismo Nº de comprobante (${dup.fuerte.nro_comprobante}, $${fmt(dup.fuerte.monto)}, ${fmtFechaAR(dup.fuerte.fecha)}).\n\n¿Guardar de todas formas?`)) return
       }
-      onGuardar(form)
+      // IMPORTANTE: hay que "return" acá — el <Modal> hace `await onGuardar()` para mostrar
+      // "Guardando..." y capturar errores (ver handleGuardar en el componente Modal). Sin el
+      // return, ese await se resuelve al toque y el guardado real queda como una promesa suelta:
+      // si falla (red, constraint de la base, etc.) el error no se ve en ningún lado y el botón
+      // "no responde" — bug reportado por Daniel más de una vez (incluido diciembre 2026, factura
+      // de CENTRAL ENCOMIENDAS ARGENTINO con tipo_comprobante inválido, ver fix en procesarFoto).
+      return onGuardar(form)
     }}><FormGasto form={form} set={set} obras={obras} proveedores={proveedores} onNuevoProveedor={onNuevoProveedor} duplicado={dup} /></Modal>
 }
 
@@ -2517,7 +2523,18 @@ function ModalFoto({ obras, proveedores, gastos, obraIdDefecto, onClose, onGuard
           window._toast?.('⚠️ ' + cuitMatch(matchProvCuit.cuit, parsed.cuit).advertencia, 'info')
         const matchProv = matchProvCuit || (nombreIA ? proveedores.find(p => p.nombre.toLowerCase().includes(nombreIA.toLowerCase()) || nombreIA.toLowerCase().includes(p.nombre.toLowerCase())) : null)
         // Tipo: primero lo que dice el documento, si no inferir del proveedor
-        let tipo = parsed.tipo_comprobante || null
+        // Validar que lo que dice la IA sea uno de los tipos que existen de verdad (TIPOS_COMPROBANTE)
+        // antes de aceptarlo — la IA describe el documento con sus propias palabras ("guia", "remito",
+        // "presupuesto", etc.) y no siempre es una de las 7 opciones que tiene el combo. Si se acepta
+        // tal cual, la base rechaza el INSERT (constraint gastos_tipo_comprobante_check) con un error
+        // que antes no se veía en ningún lado (ver fix en el onGuardar de este modal), Y ADEMÁS el
+        // combo "Tipo de comprobante" queda mostrando la primera opción (Factura A) como si estuviera
+        // bien, porque un <select> controlado con un value que no matchea ningún <option> no se nota
+        // a simple vista — caso real, diciembre 2026: factura de CENTRAL ENCOMIENDAS ARGENTINO, en
+        // realidad una guía de transporte, la IA devolvió tipo_comprobante:"guia" y quedó invisible
+        // hasta que explotó al guardar. Si no es uno de los válidos, se trata como si la IA no hubiera
+        // podido determinarlo (sigue la misma lógica de fallback que ya existía más abajo).
+        let tipo = (parsed.tipo_comprobante && TIPOS_COMPROBANTE.some(t => t.value === parsed.tipo_comprobante)) ? parsed.tipo_comprobante : null
         let iva = tipo ? (TIPOS_COMPROBANTE.find(t => t.value === tipo)?.iva ?? true) : true
         if (!tipo && matchProv) { const sit = getSituacion(matchProv.situacion_impositiva); tipo = sit.comprobante; iva = sit.iva }
         if (!tipo) { tipo = 'factura_a'; iva = true }
@@ -2577,7 +2594,10 @@ function ModalFoto({ obras, proveedores, gastos, obraIdDefecto, onClose, onGuard
         // fecha_texto_original / fecha_ambigua son solo para esta pantalla de revisión (comparar
         // contra lo que interpretó la IA) — no son columnas de "gastos", no van a la base.
         const { fecha_texto_original, fecha_ambigua, ...formParaGuardar } = form
-        onGuardar({ ...formParaGuardar, proveedor_id: form.proveedor_id || null, monto: parseFloat(form.monto) || 0 })
+        // Mismo bug que en ModalGasto (ver comentario ahí): falta "return" hacía que el guardado
+        // real quedara sin esperar ni capturar errores — el botón volvía a "Guardar gasto" al toque
+        // aunque el guardado siguiera en curso, y si fallaba no se veía ningún cartel.
+        return onGuardar({ ...formParaGuardar, proveedor_id: form.proveedor_id || null, monto: parseFloat(form.monto) || 0 })
       } : null} guardarLabel="Guardar gasto">
       {step === 'upload' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
