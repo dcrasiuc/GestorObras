@@ -721,8 +721,8 @@ export default function GestorObras({ usuario }) {
           }}
         />
       )}
-      {modal === 'anularPago' && esAdmin && itemEditando && (
-        <ModalAnularPago gasto={itemEditando} bancos={bancos} onClose={cerrarModal} onAnular={async (pago) => {
+      {modal === 'anularPago' && itemEditando && (
+        <ModalAnularPago gasto={itemEditando} bancos={bancos} esAdmin={esAdmin} onClose={cerrarModal} onAnular={async (pago) => {
           // Anular de verdad borra el registro en "pagos" (no alcanza con poner pagado:false en el
           // gasto, porque eso dejaría el pago viejo "fantasma" dando vueltas en el historial/export
           // como si la plata siguiera ahí). Después recalcula si el gasto sigue pagado con lo que
@@ -1564,7 +1564,7 @@ function PanelGastos({ obras, gastos: gastosRaw, remitosPendientes = [], loading
                         return <>
                           <div style={{ fontSize: 16, fontWeight: 700, color: C.text, fontFamily: "'Inter', sans-serif", fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>$ {fmtDec(g.monto)}</div>
                           {parcial && <div style={{ fontSize: 10, color: '#8A5200', marginTop: 1 }}>Saldo $ {fmtDec(saldo)}</div>}
-                          <PagoBadge pagado={g.pagado} parcial={parcial} />
+                          <PagoBadge pagado={g.pagado} parcial={parcial} pagos={g.pagos} onClick={() => onRevertirPago(g)} />
                         </>
                       })()}
                     </div>
@@ -1636,7 +1636,7 @@ function PanelGastos({ obras, gastos: gastosRaw, remitosPendientes = [], loading
                       const parc = !g.pagado && saldo < (parseFloat(g.monto)||0) && saldo >= 1
                       return (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
-                          <PagoBadge pagado={g.pagado} parcial={parc} />
+                          <PagoBadge pagado={g.pagado} parcial={parc} pagos={g.pagos} onClick={() => onRevertirPago(g)} />
                           {parc && <span style={{ fontSize: 10, color: '#8A5200', whiteSpace: 'nowrap' }}>Saldo $ {fmtDec(saldo)}</span>}
                           {esAdmin && saldo >= 1 && (
                             <button style={{ ...btnIconSt, fontSize: 10, color: C.green, background: C.greenDim, borderColor: '#B8E6CF', padding: '3px 8px', whiteSpace: 'nowrap' }} onClick={() => onPagar(g)}>
@@ -3257,7 +3257,11 @@ function VisorImagenFactura({ url, titulo, onClose }) {
 // no toca a los demás. Pedido de Daniel, noviembre 2026 (factura de SAUER LOGÍSTICA S.R.L. pagada
 // por error y había que anularla — hasta acá la única forma de "despagar" un gasto no tocaba el
 // registro de pago en sí, y el botón para hacerlo ni se mostraba salvo en un caso límite raro).
-function ModalAnularPago({ gasto, bancos, onClose, onAnular }) {
+// esAdmin=false (o sin pasar: por defecto true para no romper el llamado existente desde el menú
+// de Admin) → modo de solo consulta: se ve toda la info de cada pago (fecha, medio, banco, monto)
+// pero sin el botón de anular. Así cualquiera puede abrir el badge "✓ Pagado"/"◑ Parcial" de un
+// gasto y consultar cuándo y cómo se pagó, sin poder tocar nada si no es Admin.
+function ModalAnularPago({ gasto, bancos, esAdmin = true, onClose, onAnular }) {
   const [anulando, setAnulando] = useState(null) // id del pago que se está anulando (deshabilita su botón mientras corre)
   const pagos = gasto?.pagos || []
   const totalPagado = pagos.reduce((s, p) => s + (parseFloat(p.monto) || 0), 0)
@@ -3270,7 +3274,7 @@ function ModalAnularPago({ gasto, bancos, onClose, onAnular }) {
   }
 
   return (
-    <Modal title="Anular pago" onClose={onClose} onGuardar={null}>
+    <Modal title={esAdmin ? 'Anular pago' : 'Detalle de pago'} onClose={onClose} onGuardar={null}>
       <div style={{ marginBottom: 12 }}>
         <div style={{ fontWeight: 700, color: C.text, fontSize: 13, marginBottom: 2 }}>{gasto?.proveedores?.nombre ?? 'Sin proveedor'}</div>
         <div style={{ fontSize: 12, color: C.textMuted }}>{gasto?.obras?.nombre ?? '—'} · {fmtFechaAR(gasto?.fecha)} · Factura $ {fmtDec(gasto?.monto)}</div>
@@ -3284,12 +3288,16 @@ function ModalAnularPago({ gasto, bancos, onClose, onAnular }) {
               {fmtFechaAR(p.fecha_pago)} · {MEDIOS_PAGO.find(m => m.value === p.medio_pago)?.label ?? p.medio_pago}
               {p.banco_id && bancos.find(b => b.id === p.banco_id) ? ` · ${bancos.find(b => b.id === p.banco_id).nombre}` : ''}
               {p.nro_cheque ? ` · Cheque N°${p.nro_cheque}` : ''}
+              {p.nro_operacion ? ` · Op. ${p.nro_operacion}` : ''}
             </div>
+            {p.observaciones && <div style={{ color: C.textFaint, marginTop: 2, fontSize: 11 }}>{p.observaciones}</div>}
           </div>
-          <button disabled={anulando === p.id} onClick={() => anular(p)}
-            style={{ padding: '6px 12px', background: anulando === p.id ? C.textFaint : '#FFF0F0', color: '#D0021B', border: '1px solid #FFCCCC', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: anulando === p.id ? 'default' : 'pointer', fontFamily: "'Outfit', sans-serif", flexShrink: 0 }}>
-            {anulando === p.id ? 'Anulando...' : '✕ Anular'}
-          </button>
+          {esAdmin && (
+            <button disabled={anulando === p.id} onClick={() => anular(p)}
+              style={{ padding: '6px 12px', background: anulando === p.id ? C.textFaint : '#FFF0F0', color: '#D0021B', border: '1px solid #FFCCCC', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: anulando === p.id ? 'default' : 'pointer', fontFamily: "'Outfit', sans-serif", flexShrink: 0 }}>
+              {anulando === p.id ? 'Anulando...' : '✕ Anular'}
+            </button>
+          )}
         </div>
       ))}
       {totalPagado > 0 && pagos.length > 1 && (
@@ -3659,9 +3667,28 @@ function ComprobanteBadge({ tipo, iva }) {
   return <span style={{ background: iva ? C.greenDim : '#F3F3F3', color: iva ? C.green : '#666', padding: '2px 8px', borderRadius: 99, fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap' }}>{getTipoLabel(tipo)}</span>
 }
 
-function PagoBadge({ pagado, parcial }) {
-  if (parcial) return <span style={{ background: '#FFF8ED', color: '#8A5200', padding: '2px 9px', borderRadius: 99, fontSize: 10, fontWeight: 600, whiteSpace: 'nowrap', display: 'inline-block', marginTop: 2 }}>◑ Parcial</span>
-  return <span style={{ background: pagado ? C.greenDim : '#FFF8ED', color: pagado ? C.green : '#8A5200', padding: '2px 9px', borderRadius: 99, fontSize: 10, fontWeight: 600, whiteSpace: 'nowrap', display: 'inline-block', marginTop: 2 }}>{pagado ? '✓ Pagado' : 'Pendiente'}</span>
+// `pagos` (opcional) + `onClick` (opcional): si hay al menos un pago registrado y se pasa onClick,
+// debajo del badge se muestra cuándo y por qué medio se pagó (o "N pagos" si hay varios) y todo
+// el bloque queda clickeable para ver el detalle completo — antes esa info sólo se podía reconstruir
+// abriendo el modal de "Pagar" (y encima quedaba mezclada con el formulario para cargar un pago
+// nuevo). Pedido de Daniel, diciembre 2026: no había forma de consultar, sin tocar nada, si una
+// factura estaba paga, qué día y por qué medio.
+function PagoBadge({ pagado, parcial, pagos, onClick }) {
+  const lista = pagos || []
+  const clickable = !!onClick && lista.length > 0
+  const detalle = lista.length === 1
+    ? `${fmtFechaAR(lista[0].fecha_pago)} · ${MEDIOS_PAGO.find(m => m.value === lista[0].medio_pago)?.label ?? lista[0].medio_pago}`
+    : lista.length > 1 ? `${lista.length} pagos — ver` : ''
+  const pill = parcial
+    ? <span style={{ background: '#FFF8ED', color: '#8A5200', padding: '2px 9px', borderRadius: 99, fontSize: 10, fontWeight: 600, whiteSpace: 'nowrap', display: 'inline-block', marginTop: 2 }}>◑ Parcial</span>
+    : <span style={{ background: pagado ? C.greenDim : '#FFF8ED', color: pagado ? C.green : '#8A5200', padding: '2px 9px', borderRadius: 99, fontSize: 10, fontWeight: 600, whiteSpace: 'nowrap', display: 'inline-block', marginTop: 2 }}>{pagado ? '✓ Pagado' : 'Pendiente'}</span>
+  if (!clickable) return pill
+  return (
+    <span onClick={onClick} title="Ver cuándo y cómo se pagó" style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: 1, cursor: 'pointer' }}>
+      {pill}
+      {detalle && <span style={{ fontSize: 9, color: C.textFaint, whiteSpace: 'nowrap', textDecoration: 'underline', textUnderlineOffset: 2 }}>{detalle}</span>}
+    </span>
+  )
 }
 
 function EstadoBadge({ estado }) {
